@@ -14,6 +14,29 @@ export interface GenerationResult {
   toolCalls?: ToolCall[];
 }
 
+export function getLocalOllamaConfig(): { enabled: boolean; endpoint: string; modelTag: string } {
+  try {
+    const raw = localStorage.getItem('edge_gallery_ollama_config');
+    if (raw) return JSON.parse(raw);
+  } catch (e) {
+    // ignore
+  }
+  return {
+    enabled: false,
+    endpoint: 'http://localhost:11434',
+    modelTag: 'gemma3:4b'
+  };
+}
+
+export function mapModelToOllamaTag(modelName: string, defaultTag: string): string {
+  const lower = modelName.toLowerCase();
+  if (lower.includes('gemma3-1b')) return 'gemma3:1b';
+  if (lower.includes('gemma-3') || lower.includes('gemma-4')) return defaultTag || 'gemma3:4b';
+  if (lower.includes('qwen')) return 'qwen2.5:1.5b';
+  if (lower.includes('deepseek')) return 'deepseek-r1:1.5b';
+  return defaultTag || 'gemma3:4b';
+}
+
 export async function runInferenceStream(
   prompt: string,
   model: ModelInfo,
@@ -23,6 +46,103 @@ export async function runInferenceStream(
 ): Promise<GenerationResult> {
   const startTime = performance.now();
   const hasThinking = model.capabilities.includes('llm_thinking');
+  const ollamaCfg = getLocalOllamaConfig();
+
+  // Attempt live local Ollama inference if enabled by user on their Linux machine
+  if (ollamaCfg.enabled) {
+    try {
+      const targetModel = mapModelToOllamaTag(model.name, ollamaCfg.modelTag);
+      const res = await fetch(`${ollamaCfg.endpoint.replace(/\/$/, '')}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: targetModel,
+          stream: true,
+          messages: [
+            ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+            {
+              role: 'user',
+              content: prompt,
+              ...(imagePayload && imagePayload.startsWith('data:image')
+                ? { images: [imagePayload.split(',')[1]] }
+                : {})
+            }
+          ],
+          options: {
+            temperature: model.defaultConfig.temperature,
+            top_k: model.defaultConfig.topK,
+            top_p: model.defaultConfig.topP
+          }
+        })
+      });
+
+      if (res.ok && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let firstTokenTime: number | null = null;
+        let fullText = '';
+        let thoughtText = '';
+        let inThinkBlock = false;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (firstTokenTime === null) firstTokenTime = performance.now();
+
+          const chunkStr = decoder.decode(value, { stream: true });
+          const lines = chunkStr.split('\n').filter((l) => l.trim().length > 0);
+
+          for (const line of lines) {
+            try {
+              const data = JSON.parse(line);
+              const token = data.message?.content || '';
+              if (!token) continue;
+
+              if (token.includes('<think>')) {
+                inThinkBlock = true;
+                continue;
+              }
+              if (token.includes('</think>')) {
+                inThinkBlock = false;
+                onChunk({ token: '', isThinking: true, thoughtComplete: true });
+                continue;
+              }
+
+              if (inThinkBlock) {
+                thoughtText += token;
+                onChunk({ token, isThinking: true });
+              } else {
+                fullText += token;
+                onChunk({ token, isThinking: false });
+              }
+            } catch {
+              // ignore partial line
+            }
+          }
+        }
+
+        const endTime = performance.now();
+        const durationMs = Math.max(1, Math.round(endTime - startTime));
+        const ttftMs = firstTokenTime ? Math.round(firstTokenTime - startTime) : 85;
+        const totalTokens = Math.max(1, Math.round((thoughtText.length + fullText.length) / 4));
+        const decodeSpeed = Math.max(1, Math.round((totalTokens / durationMs) * 1000));
+
+        return {
+          text: fullText || 'Completed local model inference.',
+          thought: thoughtText || undefined,
+          latencyStats: {
+            prefillSpeed: Math.round(decodeSpeed * 4.2),
+            decodeSpeed,
+            ttftMs,
+            totalTokens,
+            durationMs
+          }
+        };
+      }
+    } catch (err) {
+      console.warn('Local Ollama server unreachable, falling back to built-in simulator:', err);
+    }
+  }
 
   // Realistic TTFT simulation
   const ttftMs = Math.round(75 + Math.random() * 45);

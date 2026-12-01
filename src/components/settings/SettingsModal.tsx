@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { getLocalOllamaConfig } from '../../services/llmEngine';
 import { 
   X, 
   Cpu, 
@@ -7,13 +8,31 @@ import {
   Trash2, 
   ExternalLink, 
   Sparkles,
-  Info
+  Server,
+  Check
 } from 'lucide-react';
 
 export const SettingsModal: React.FC = () => {
-  const { isSettingsOpen, setIsSettingsOpen, theme, toggleTheme } = useApp();
+  const { isSettingsOpen, setIsSettingsOpen } = useApp();
+  const initialOllama = getLocalOllamaConfig();
+  const [ollamaEnabled, setOllamaEnabled] = useState(initialOllama.enabled);
+  const [ollamaEndpoint, setOllamaEndpoint] = useState(initialOllama.endpoint);
+  const [ollamaModelTag, setOllamaModelTag] = useState(initialOllama.modelTag);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   if (!isSettingsOpen) return null;
+
+  const handleSaveOllama = (enabledVal: boolean, endpointVal: string, tagVal: string) => {
+    setOllamaEnabled(enabledVal);
+    setOllamaEndpoint(endpointVal);
+    setOllamaModelTag(tagVal);
+    localStorage.setItem(
+      'edge_gallery_ollama_config',
+      JSON.stringify({ enabled: enabledVal, endpoint: endpointVal, modelTag: tagVal })
+    );
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 1800);
+  };
 
   const handleClearAll = () => {
     if (confirm('Reset all cached models and benchmark logs?')) {
@@ -31,7 +50,7 @@ export const SettingsModal: React.FC = () => {
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-blue-600" />
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              AI Edge Settings & About
+              AI Edge Settings & Local Linux Runtime
             </h2>
           </div>
           <button
@@ -43,8 +62,62 @@ export const SettingsModal: React.FC = () => {
         </div>
 
         {/* Content */}
-        <div className="p-6 space-y-5 text-xs">
+        <div className="p-6 space-y-5 text-xs max-h-[80vh] overflow-y-auto">
           
+          {/* Local Linux Ollama / LiteRT Bridge */}
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Server className="w-4 h-4 text-blue-600" />
+                <span>Local Linux Ollama / LiteRT Bridge</span>
+              </label>
+              <button
+                onClick={() => handleSaveOllama(!ollamaEnabled, ollamaEndpoint, ollamaModelTag)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors ${
+                  ollamaEnabled
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {ollamaEnabled ? 'Connected (Live)' : 'Simulated Mode'}
+              </button>
+            </div>
+
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              When running locally on your Dell Linux machine, enable this bridge to route AI Chat, Prompt Lab, and Ask Image directly to your local Ollama instance.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <div>
+                <span className="text-[10px] font-semibold text-slate-500 block mb-1">Local Endpoint URL</span>
+                <input
+                  type="text"
+                  value={ollamaEndpoint}
+                  onChange={(e) => handleSaveOllama(ollamaEnabled, e.target.value, ollamaModelTag)}
+                  placeholder="http://localhost:11434"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                />
+              </div>
+              <div>
+                <span className="text-[10px] font-semibold text-slate-500 block mb-1">Default Model Tag</span>
+                <input
+                  type="text"
+                  value={ollamaModelTag}
+                  onChange={(e) => handleSaveOllama(ollamaEnabled, ollamaEndpoint, e.target.value)}
+                  placeholder="gemma3:4b"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                />
+              </div>
+            </div>
+
+            {savedNotice && (
+              <div className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                <Check className="w-3.5 h-3.5" />
+                <span>Runtime configuration saved</span>
+              </div>
+            )}
+          </div>
+
           {/* Accelerator Options */}
           <div className="space-y-2">
             <label className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">

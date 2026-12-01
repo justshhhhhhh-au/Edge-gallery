@@ -9,5 +9,8 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 3000,
     allowedHosts: 'all'
+  },
+  optimizeDeps: {
+    include: ['react', 'react-dom', 'lucide-react', 'canvas-confetti']
   }
 });
